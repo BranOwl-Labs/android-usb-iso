@@ -24,34 +24,45 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
-
       - name: Run Rust host ABI & unit tests
         working-directory: rust
         run: cargo test --verbose
 
-      - name: Install Android NDK r28
+      - name: Resolve Android NDK r28+
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          NDK_VER="28.0.13004108"
-          if [ ! -d "$SDK_ROOT/ndk/$NDK_VER" ]; then
+          NDK_DIR="$(ls -d "$SDK_ROOT"/ndk/28.* "$SDK_ROOT"/ndk/29.* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_DIR" ]; then
+            NDK_VER="28.0.13004108"
             yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VER" > /dev/null
+            NDK_DIR="$SDK_ROOT/ndk/$NDK_VER"
           fi
-          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Build 16KB-aligned libusb_iso.so for all ABIs
         working-directory: rust
-        env:
-          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
         run: |
-          cargo ndk \
-            -t arm64-v8a \
-            -t armeabi-v7a \
-            -t x86_64 \
-            -p 26 \
-            -o ../android/lib/src/main/jniLibs \
-            build --release
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android26-clang"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$TOOLCHAIN/armv7a-linux-androideabi26-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$TOOLCHAIN/x86_64-linux-android26-clang"
+          export CC_aarch64_linux_android="$TOOLCHAIN/aarch64-linux-android26-clang"
+          export CC_armv7_linux_androideabi="$TOOLCHAIN/armv7a-linux-androideabi26-clang"
+          export CC_x86_64_linux_android="$TOOLCHAIN/x86_64-linux-android26-clang"
+          export AR="$TOOLCHAIN/llvm-ar"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+
+          cargo build --release --target aarch64-linux-android
+          cargo build --release --target armv7-linux-androideabi
+          cargo build --release --target x86_64-linux-android
+
+          mkdir -p ../android/lib/src/main/jniLibs/arm64-v8a
+          mkdir -p ../android/lib/src/main/jniLibs/armeabi-v7a
+          mkdir -p ../android/lib/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/libusb_iso.so ../android/lib/src/main/jniLibs/arm64-v8a/
+          cp target/armv7-linux-androideabi/release/libusb_iso.so ../android/lib/src/main/jniLibs/armeabi-v7a/
+          cp target/x86_64-linux-android/release/libusb_iso.so ../android/lib/src/main/jniLibs/x86_64/
           ls -lh ../android/lib/src/main/jniLibs/*/libusb_iso.so
 
       - name: Verify 16KB ELF PT_LOAD alignment (64-bit ABIs)
