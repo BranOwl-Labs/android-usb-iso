@@ -1,0 +1,110 @@
+name: Build & Verify 16KB AAR
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Run Rust host ABI & unit tests
+        working-directory: rust
+        run: cargo test --verbose
+
+      - name: Install Android NDK r28
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          NDK_VER="28.0.13004108"
+          if [ ! -d "$SDK_ROOT/ndk/$NDK_VER" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VER" > /dev/null
+          fi
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
+
+      - name: Build 16KB-aligned libusb_iso.so for all ABIs
+        working-directory: rust
+        env:
+          RUSTFLAGS: "-C link-arg=-Wl,-z,max-page-size=16384"
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -p 26 \
+            -o ../android/lib/src/main/jniLibs \
+            build --release
+          ls -lh ../android/lib/src/main/jniLibs/*/libusb_iso.so
+
+      - name: Verify 16KB ELF PT_LOAD alignment (64-bit ABIs)
+        run: |
+          python3 - <<'EOF'
+          import glob, struct, sys
+
+          libs = sorted(glob.glob("android/lib/src/main/jniLibs/*/libusb_iso.so"))
+          assert len(libs) == 3, f"Expected 3 ABIs, found {libs}"
+          failed = False
+          for path in libs:
+              with open(path, "rb") as f:
+                  hdr = f.read(64)
+                  if hdr[:4] != b"\x7fELF":
+                      print(f"FAIL {path}: not an ELF file")
+                      failed = True
+                      continue
+                  ei_class = hdr[4]
+                  if ei_class != 2:
+                      print(f"SKIP {path}: 32-bit ELF")
+                      continue
+                  e_phoff = struct.unpack_from("<Q", hdr, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", hdr, 54)
+                  f.seek(e_phoff)
+                  aligns = []
+                  for _ in range(e_phnum):
+                      ph = f.read(e_phentsize)
+                      p_type = struct.unpack_from("<I", ph, 0)[0]
+                      p_align = struct.unpack_from("<Q", ph, 48)[0]
+                      if p_type == 1:
+                          aligns.append(p_align)
+                  ok = bool(aligns) and all(a >= 16384 for a in aligns)
+                  print(f"{'OK  ' if ok else 'FAIL'} {path}: PT_LOAD aligns={aligns}")
+                  if not ok:
+                      failed = True
+          if failed:
+              sys.exit(1)
+          EOF
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Assemble Android AAR
+        working-directory: android
+        run: |
+          gradle :lib:assembleRelease --no-daemon --console=plain
+          cp lib/build/outputs/aar/lib-release.aar ../android-usb-iso-0.1.0.aar
+          unzip -l ../android-usb-iso-0.1.0.aar
+
+      - name: Upload 16KB AAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-usb-iso-aar
+          path: android-usb-iso-0.1.0.aar

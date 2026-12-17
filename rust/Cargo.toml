@@ -1,0 +1,22 @@
+[package]
+name = "usbdevfs-iso"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Tiny 16KB-aligned Linux usbdevfs USB Isochronous IN transport for Android (clean-room, zero libusb)"
+repository = "https://github.com/BranOwl-Labs/android-usb-iso"
+
+[lib]
+name = "usb_iso"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+libc = "0.2"
+jni = "0.21"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
