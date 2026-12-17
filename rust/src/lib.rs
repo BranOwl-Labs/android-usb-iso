@@ -123,7 +123,7 @@ pub extern "system" fn Java_dev_branowl_usb_iso_UsbIsoInStream_nativeReadBatch<'
 
 #[no_mangle]
 pub extern "system" fn Java_dev_branowl_usb_iso_UsbIsoInStream_nativeGetStats<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _class: JClass<'local>,
     handle: jlong,
 ) -> jlongArray {

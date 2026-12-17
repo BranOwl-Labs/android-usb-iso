@@ -92,7 +92,7 @@ impl UrbSlot {
         let data_len = max_packet_size
             .checked_mul(packets_per_urb)
             .ok_or_else(|| "URB data buffer overflow".to_string())?;
-        let mut data = vec![0u8; data_len];
+        let data = vec![0u8; data_len];
 
         // SAFETY: `urb_layout` has non-zero size and valid alignment.
         let raw = unsafe { alloc_zeroed(urb_layout) };
@@ -131,9 +131,10 @@ impl UrbSlot {
             urb.signr = 0;
             urb.usercontext = slot_index as *mut c_void;
 
+            let max_pkt = self.max_packet_size as c_uint;
             let descs = self.iso_descs_mut();
             for desc in descs.iter_mut() {
-                desc.length = self.max_packet_size as c_uint;
+                desc.length = max_pkt;
                 desc.actual_length = 0;
                 desc.status = 0;
             }
